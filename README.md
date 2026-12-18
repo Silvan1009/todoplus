@@ -45,7 +45,15 @@ Todo-App (iOS + Android) mit Gruppen, Prioritäten, Kategorien und einem KI-Assi
 
 Im Hintergrund läuft also pro Scan höchstens ein Overpass-Request und, nur bei neuen Todos, ein KI-Request.
 
-## Starten
+## Installieren (Android)
+
+1. Auf dem Handy öffnen: https://github.com/silvan1009/todoplus/releases/latest/download/todoplus.apk
+2. Datei öffnen → „Installieren“. Fragt Android nach „Unbekannte Apps installieren“, das einmal für den Browser erlauben.
+3. todoplus-Icon antippen. Beim ersten Start öffnet sich das Setup: API-Key eintragen → „Key speichern“ → Standort auf **„Immer zulassen“** und Benachrichtigungen erlauben.
+
+Jeder Push baut über GitHub Actions (`.github/workflows/android-apk.yml`) automatisch eine neue APK. Eine neue Version installierst du über die alte, die Daten bleiben erhalten.
+
+## Entwickeln
 
 ```bash
 npm install

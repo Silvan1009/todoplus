@@ -29,6 +29,7 @@ export default function App() {
 
   useEffect(() => {
     loadData().then(setData);
+    getApiKey().then((k) => !k && setSettings(true)); // erster Start: Setup direkt öffnen
   }, []);
 
   const update = (next: Data) => {
@@ -269,7 +270,13 @@ function Settings({ data, onChange, onClose, onScan }: { data: Data; onChange: (
         <Text style={s.label}>Anthropic API-Key {hasKey ? '(gespeichert)' : ''}</Text>
         <TextInput style={s.input} placeholder="sk-ant-…" secureTextEntry autoCapitalize="none" value={key} onChangeText={setKey} />
         <View style={s.row}>
-          <Chip label="Key speichern" active onPress={async () => { await setApiKey(key.trim()); setHasKey(!!key.trim()); setKey(''); onScan(); }} />
+          <Chip label="Key speichern" active onPress={async () => {
+            await setApiKey(key.trim());
+            setHasKey(!!key.trim());
+            setKey('');
+            onScan();
+            if (key.trim() && !data.locationEnabled) toggleLocation(true);
+          }} />
           {hasKey && <Chip label="Key löschen" onPress={async () => { await setApiKey(''); setHasKey(false); }} />}
         </View>
         <Text style={s.hint}>Der Key liegt verschlüsselt im Schlüsselbund des Geräts und wird nur an die Claude-API gesendet.</Text>
