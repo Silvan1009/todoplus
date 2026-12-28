@@ -1,0 +1,59 @@
+name: Android APK
+
+# Baut bei jedem Push eine installierbare APK und hängt sie an ein GitHub-Release.
+# Download auf dem Handy: https://github.com/<owner>/<repo>/releases/latest/download/todoplus.apk
+on:
+  push:
+    branches: [main, 'claude/**']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - run: npm ci
+      - run: npm test
+      - run: npx tsc --noEmit
+
+      - name: Android-Projekt generieren
+        run: npx expo prebuild --platform android --no-install
+        env:
+          CI: 1
+
+      - name: APK bauen
+        working-directory: android
+        # Nur arm64 (alle aktuellen Handys): halbiert die Build-Zeit.
+        # Release-Build ist mit dem Debug-Keystore aus der Expo-Vorlage signiert: reicht zum Sideloaden,
+        # nicht für den Play Store.
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
+
+      - name: Release veröffentlichen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk todoplus.apk
+          gh release create "build-${{ github.run_number }}" todoplus.apk \
+            --target "${{ github.sha }}" \
+            --title "todoplus Build ${{ github.run_number }}" \
+            --notes "APK auf dem Android-Handy öffnen und installieren." \
+            --latest
