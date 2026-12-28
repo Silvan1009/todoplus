@@ -1,15 +1,24 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
-import type { Data, Todo } from './types';
+import { PRESETS } from './providers';
+import type { Data, ProviderId, Todo } from './types';
 
 const KEY = 'todoplus:data';
 
-export const emptyData = (): Data => ({ todos: [], groups: [], categories: [], locationEnabled: false });
+export const emptyData = (): Data => ({ todos: [], groups: [], categories: [], locationEnabled: false, ai: null });
 
 // shortcut: ganze Daten als ein JSON-Blob; bei vielen tausend Todos auf expo-sqlite umstellen.
 export async function loadData(): Promise<Data> {
   const raw = await AsyncStorage.getItem(KEY);
-  return raw ? { ...emptyData(), ...JSON.parse(raw) } : emptyData();
+  if (!raw) return emptyData();
+  const stored = JSON.parse(raw);
+  const data: Data = { ...emptyData(), ...stored };
+  // Migration: alte App-Version hatte kein `ai`-Feld, aber evtl. einen Anthropic-Key -> weiter nutzen.
+  if (!('ai' in stored) && (await getApiKey('anthropic'))) {
+    const { model, baseUrl } = PRESETS.anthropic;
+    data.ai = { provider: 'anthropic', model, baseUrl };
+  }
+  return data;
 }
 
 export async function saveData(data: Data): Promise<void> {
@@ -33,9 +42,10 @@ export const needsScan = (t: Todo) => !t.done && t.placesFor !== aiText(t);
 
 // AFTER_FIRST_UNLOCK: der Hintergrund-Task muss den Key auch bei gesperrtem Gerät lesen können.
 const secure = { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK };
-export const getApiKey = () => SecureStore.getItemAsync('anthropic-key', secure);
-export const setApiKey = (key: string) =>
-  key ? SecureStore.setItemAsync('anthropic-key', key, secure) : SecureStore.deleteItemAsync('anthropic-key', secure);
+// Ein Eintrag pro Anbieter; `anthropic-key` bleibt der bisherige Name.
+export const getApiKey = (p: ProviderId) => SecureStore.getItemAsync(`${p}-key`, secure);
+export const setApiKey = (p: ProviderId, key: string) =>
+  key ? SecureStore.setItemAsync(`${p}-key`, key, secure) : SecureStore.deleteItemAsync(`${p}-key`, secure);
 
 export const getJSON = async <T,>(key: string, fallback: T): Promise<T> => {
   const raw = await AsyncStorage.getItem(key);

@@ -15,6 +15,8 @@ export type Todo = {
   placesFor?: string; // Text, für den `places` berechnet wurde
 };
 
+export type ProviderId = 'anthropic' | 'gemini' | 'groq' | 'openrouter' | 'custom';
+
 export type Group = { id: string; name: string };
 export type Category = { id: string; name: string; color: string };
 
@@ -23,4 +25,5 @@ export type Data = {
   groups: Group[];
   categories: Category[];
   locationEnabled: boolean;
+  ai: { provider: ProviderId; model: string; baseUrl: string } | null; // null = KI aus
 };

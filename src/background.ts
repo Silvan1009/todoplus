@@ -31,7 +31,10 @@ export async function scanAt(fix: Fix): Promise<void> {
 
   // KI-Scan: nur Todos ohne aktuelles Ergebnis, ein Request für alle.
   const unscanned = data.todos.filter(needsScan);
-  if (unscanned.length) data = await mergePlaces(await classifyTodos(unscanned));
+  if (data.ai && unscanned.length) {
+    const results = await classifyTodos(unscanned, data.ai).catch(() => []); // z.B. 429: mit vorhandenen places weiterscannen
+    if (results.length) data = await mergePlaces(results);
+  }
 
   const open = data.todos.filter((t) => !t.done && t.places?.length);
   if (!open.length) return;

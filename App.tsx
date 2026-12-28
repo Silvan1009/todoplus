@@ -4,8 +4,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { Alert, FlatList, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { classifyTodos } from './src/ai';
 import { startBackgroundScan, stopBackgroundScan } from './src/background';
+import { PRESETS } from './src/providers';
 import { emptyData, getApiKey, loadData, mergePlaces, needsScan, saveData, setApiKey } from './src/store';
-import type { Category, Data, Group, Priority, Todo } from './src/types';
+import type { Category, Data, Group, Priority, ProviderId, Todo } from './src/types';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: false, shouldSetBadge: false }),
@@ -29,7 +30,6 @@ export default function App() {
 
   useEffect(() => {
     loadData().then(setData);
-    getApiKey().then((k) => !k && setSettings(true)); // erster Start: Setup direkt öffnen
   }, []);
 
   const update = (next: Data) => {
@@ -37,11 +37,11 @@ export default function App() {
     saveData(next);
   };
 
-  // KI-Scan im Vordergrund direkt nach dem Speichern; schlägt er fehl (offline, kein Key),
+  // KI-Scan im Vordergrund direkt nach dem Speichern; schlägt er fehl (offline, kein Key, KI aus),
   // holt der Hintergrund-Scan das unterwegs nach.
   const scanNow = async () => {
     const fresh = await loadData();
-    const results = await classifyTodos(fresh.todos.filter(needsScan)).catch(() => []);
+    const results = await classifyTodos(fresh.todos.filter(needsScan), fresh.ai).catch(() => []);
     if (results.length) setData(await mergePlaces(results));
   };
 
@@ -236,11 +236,50 @@ function TodoEditor(props: {
 }
 
 function Settings({ data, onChange, onClose, onScan }: { data: Data; onChange: (d: Data) => void; onClose: () => void; onScan: () => Promise<void> }) {
+  const { ai } = data;
   const [key, setKey] = useState('');
   const [hasKey, setHasKey] = useState(false);
+  const [model, setModel] = useState(ai?.model ?? '');
+  const [baseUrl, setBaseUrl] = useState(ai?.baseUrl ?? '');
+  const provider = ai?.provider;
   useEffect(() => {
-    getApiKey().then((k) => setHasKey(!!k));
-  }, []);
+    setHasKey(false);
+    if (provider) getApiKey(provider).then((k) => setHasKey(!!k));
+  }, [provider]);
+
+  const pick = async (p: ProviderId | null) => {
+    if (!p) {
+      await stopBackgroundScan();
+      onChange({ ...data, ai: null, locationEnabled: false });
+      return;
+    }
+    const { model, baseUrl } = PRESETS[p];
+    setModel(model);
+    setBaseUrl(baseUrl);
+    setKey('');
+    onChange({ ...data, ai: { provider: p, model, baseUrl } });
+  };
+
+  const save = async () => {
+    if (!ai) return;
+    if (key.trim()) await setApiKey(ai.provider, key.trim());
+    setHasKey(hasKey || !!key.trim());
+    setKey('');
+    onChange({ ...data, ai: { ...ai, model: model.trim(), baseUrl: baseUrl.trim() } });
+    onScan();
+  };
+
+  const test = async () => {
+    if (!ai) return;
+    try {
+      await save();
+      const sample = { id: 't', title: 'Milch kaufen', notes: '', priority: 3, groupId: null, categoryIds: [], done: false, createdAt: 0 } as Todo;
+      const r = await classifyTodos([sample], { ...ai, model: model.trim(), baseUrl: baseUrl.trim() });
+      Alert.alert('KI-Test', r[0] ? `Orte: ${r[0].places?.join(', ') || '(keine)'}` : 'Keine Antwort (Key fehlt oder Antwort unlesbar).');
+    } catch (e) {
+      Alert.alert('KI-Test fehlgeschlagen', e instanceof Error ? e.message : String(e));
+    }
+  };
 
   const toggleLocation = async (on: boolean) => {
     if (on && !(await startBackgroundScan())) {
@@ -259,27 +298,50 @@ function Settings({ data, onChange, onClose, onScan }: { data: Data; onChange: (
           <Pressable onPress={onClose}><Text style={[s.link, s.bold]}>Fertig</Text></Pressable>
         </View>
 
-        <View style={[s.row, { justifyContent: 'space-between', alignItems: 'center' }]}>
+        <Text style={s.label}>KI (optional)</Text>
+        <View style={s.row}>
+          <Chip label="Aus" active={!ai} onPress={() => pick(null)} />
+          {(Object.keys(PRESETS) as ProviderId[]).map((p) => (
+            <Chip key={p} label={PRESETS[p].label} active={provider === p} onPress={() => pick(p)} />
+          ))}
+        </View>
+        {ai && provider ? (
+          <>
+            <Text style={s.hint}>{PRESETS[provider].hint}</Text>
+            <TextInput style={s.input} placeholder="Modell" autoCapitalize="none" value={model} onChangeText={setModel} />
+            {provider !== 'anthropic' && (
+              <TextInput style={s.input} placeholder="Basis-URL, z. B. https://…/v1" autoCapitalize="none" keyboardType="url" value={baseUrl} onChangeText={setBaseUrl} />
+            )}
+            <TextInput
+              style={s.input}
+              placeholder={hasKey ? '(gespeichert) – neuen Key eintippen zum Ersetzen' : provider === 'custom' ? 'API-Key (optional)' : 'API-Key'}
+              secureTextEntry
+              autoCapitalize="none"
+              value={key}
+              onChangeText={setKey}
+            />
+            <View style={s.row}>
+              <Chip label="Speichern" active onPress={save} />
+              <Chip label="Testen" onPress={test} />
+              {hasKey && <Chip label="Key löschen" onPress={async () => { await setApiKey(ai.provider, ''); setHasKey(false); }} />}
+            </View>
+            <Text style={s.hint}>
+              Der Key liegt verschlüsselt im Schlüsselbund des Geräts. Titel und Notizen deiner Todos werden an den gewählten Anbieter gesendet.
+            </Text>
+          </>
+        ) : (
+          <Text style={s.hint}>Ohne KI funktioniert die Todo-Liste vollständig. Nur der Unterwegs-Assistent braucht eine KI.</Text>
+        )}
+
+        <View style={[s.row, { justifyContent: 'space-between', alignItems: 'center', marginTop: 24 }]}>
           <Text style={s.todoTitle}>Unterwegs-Assistent</Text>
-          <Switch value={data.locationEnabled} onValueChange={toggleLocation} accessibilityLabel="Unterwegs-Assistent" />
+          <Switch value={data.locationEnabled} onValueChange={toggleLocation} disabled={!ai} accessibilityLabel="Unterwegs-Assistent" />
         </View>
         <Text style={s.hint}>
-          Prüft im Hintergrund stromsparend, ob du dich bewegst, und meldet sich, wenn ein offenes Todo in deiner Nähe erledigt werden kann.
+          {ai
+            ? 'Prüft im Hintergrund stromsparend, ob du dich bewegst, und meldet sich, wenn ein offenes Todo in deiner Nähe erledigt werden kann.'
+            : 'Braucht eine KI'}
         </Text>
-
-        <Text style={s.label}>Anthropic API-Key {hasKey ? '(gespeichert)' : ''}</Text>
-        <TextInput style={s.input} placeholder="sk-ant-…" secureTextEntry autoCapitalize="none" value={key} onChangeText={setKey} />
-        <View style={s.row}>
-          <Chip label="Key speichern" active onPress={async () => {
-            await setApiKey(key.trim());
-            setHasKey(!!key.trim());
-            setKey('');
-            onScan();
-            if (key.trim() && !data.locationEnabled) toggleLocation(true);
-          }} />
-          {hasKey && <Chip label="Key löschen" onPress={async () => { await setApiKey(''); setHasKey(false); }} />}
-        </View>
-        <Text style={s.hint}>Der Key liegt verschlüsselt im Schlüsselbund des Geräts und wird nur an die Claude-API gesendet.</Text>
       </ScrollView>
     </Modal>
   );
